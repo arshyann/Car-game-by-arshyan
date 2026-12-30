@@ -19,7 +19,7 @@
       }
     }
   </script>
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
 <body>
   <!-- Full-screen 3D Canvas -->
@@ -464,6 +464,160 @@
     </div>
   </section>
 
+  <script>
+    // Lightweight PeerJS bridge for Apex Timberline (used by game.js)
+    window.ApexPeer = (() => {
+      const state = {
+        peer: null,
+        roomCode: null,
+        isHost: false,
+        conns: new Map(), // peerId -> DataConnection (host)
+        hostConn: null,   // DataConnection (client)
+        handlers: {
+          open: null,
+          connection: null,
+          data: null,
+          close: null,
+          error: null,
+        },
+      };
+
+      function on(event, fn) {
+        if (event in state.handlers) state.handlers[event] = fn;
+      }
+
+      function initPeer(id = undefined) {
+        return new Promise((resolve, reject) => {
+          if (typeof window.Peer !== 'function') {
+            reject(new Error('peerjs_not_loaded'));
+            return;
+          }
+          const peer = id ? new window.Peer(String(id)) : new window.Peer();
+          state.peer = peer;
+
+          peer.on('open', (assignedId) => {
+            state.handlers.open?.(assignedId);
+            resolve(peer);
+          });
+
+          peer.on('connection', (conn) => {
+            conn.on('open', () => {
+              if (state.isHost) state.conns.set(conn.peer, conn);
+              state.handlers.connection?.(conn);
+            });
+            conn.on('data', (payload) => {
+              state.handlers.data?.(payload, conn.peer);
+            });
+            conn.on('close', () => {
+              state.conns.delete(conn.peer);
+              state.handlers.close?.(conn.peer);
+            });
+            conn.on('error', (err) => state.handlers.error?.(err));
+          });
+
+          peer.on('error', (err) => {
+            state.handlers.error?.(err);
+            reject(err);
+          });
+        });
+      }
+
+      async function hostRoom(playerName = 'Host') {
+        const genRes = await fetch('/api/rooms/generate', { method: 'POST' });
+        if (!genRes.ok) throw new Error('code_generation_failed');
+        const { code } = await genRes.json();
+
+        await initPeer(code);
+        state.roomCode = String(code);
+        state.isHost = true;
+
+        const regRes = await fetch('/api/rooms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: state.roomCode, hostPeerId: state.roomCode, hostName: playerName }),
+        });
+        if (!regRes.ok) {
+          await leaveRoom();
+          throw new Error('room_register_failed');
+        }
+        return regRes.json();
+      }
+
+      async function joinRoom(code, playerName = 'Driver') {
+        const normalized = String(code).trim();
+        const checkRes = await fetch(`/api/rooms/${encodeURIComponent(normalized)}`);
+        if (!checkRes.ok) throw new Error('room_not_found');
+        const room = await checkRes.json();
+
+        await initPeer();
+        state.roomCode = normalized;
+        state.isHost = false;
+
+        const conn = state.peer.connect(room.hostPeerId, { reliable: true });
+        state.hostConn = conn;
+
+        await new Promise((resolve, reject) => {
+          conn.on('open', () => {
+            conn.send({ type: 'join', peerId: state.peer.id, name: playerName });
+            resolve(conn);
+          });
+          conn.on('error', reject);
+        });
+
+        conn.on('data', (payload) => state.handlers.data?.(payload, room.hostPeerId));
+        conn.on('close', () => state.handlers.close?.(room.hostPeerId));
+
+        await fetch(`/api/rooms/${encodeURIComponent(normalized)}/join`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ peerId: state.peer.id }),
+        }).catch(() => {});
+
+        return room;
+      }
+
+      function send(payload, targetPeerId = null) {
+        if (state.isHost) {
+          if (targetPeerId && state.conns.has(targetPeerId)) {
+            const c = state.conns.get(targetPeerId);
+            if (c.open) c.send(payload);
+            return;
+          }
+          for (const c of state.conns.values()) {
+            if (c.open) c.send(payload);
+          }
+        } else if (state.hostConn && state.hostConn.open) {
+          state.hostConn.send(payload);
+        }
+      }
+
+      async function leaveRoom() {
+        const code = state.roomCode;
+        const wasHost = state.isHost;
+
+        for (const c of state.conns.values()) c.close();
+        state.conns.clear();
+
+        if (state.hostConn) {
+          state.hostConn.close();
+          state.hostConn = null;
+        }
+        if (state.peer) {
+          state.peer.destroy();
+          state.peer = null;
+        }
+
+        state.roomCode = null;
+        state.isHost = false;
+
+        if (code && wasHost) {
+          await fetch(`/api/rooms/${encodeURIComponent(code)}`, { method: 'DELETE' }).catch(() => {});
+        }
+      }
+
+      return { state, on, hostRoom, joinRoom, send, leaveRoom };
+    })();
+  </script>
   <script type="module" src="./game.js"></script>
 </body>
 </html>
