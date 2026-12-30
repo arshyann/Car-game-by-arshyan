@@ -10,7 +10,7 @@
  *   7. ParticleAndSkidSystem (smoke, dust, sparks, exhaust backfire, asphalt skid marks)
  *   8. VehiclePhysicsEngine (weight transfer, 6-speed gearbox, slip-angle drifting, OBB/sphere car collisions)
  *   9. CameraSystem (4 smooth dynamic cameras + cinematic menu & victory orbits)
- *  10. RoomRegistryClient & MultiplayerManager (PeerJS WebRTC + 6-digit directory)
+ *  10. RoomRegistryClient & MultiplayerManager (Serverless PeerJS WebRTC + optional Firebase)
  *  11. InputManager (keyboard, gamepad, multitouch steering wheel & pedals)
  *  12. RacingGame Orchestrator (state machine, authoritative race rules, HUD, mini-map)
  */
@@ -31,6 +31,7 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 
 const APP_CONFIG = {
   roomApiBase: '/api/rooms',
+  peerRoomPrefix: 'apex-timberline-',
   // Optional: set your own Firebase Realtime Database URL (e.g. "https://your-project-default-rtdb.firebaseio.com")
   // Never put private admin keys in browser code.
   firebaseDbUrl: '',
@@ -291,7 +292,7 @@ class AudioEngine {
     this.musicTimer = null;
     this.musicStep = 0;
     this.birdTimer = null;
-    this.musicMode = 'menu'; // menu | race | victory
+    this.musicMode = 'menu';
     this.engineNodes = null;
     this.tireNodes = null;
     this.windNode = null;
@@ -390,7 +391,6 @@ class AudioEngine {
   }
 
   setupTireAndWind() {
-    // Tire screech
     const tireSrc = this.ctx.createBufferSource();
     tireSrc.buffer = this.noiseBuffer;
     tireSrc.loop = true;
@@ -404,7 +404,6 @@ class AudioEngine {
     tireSrc.start();
     this.tireNodes = { gain: tireGain, filter: tireFilter };
 
-    // Road/Wind rush
     const windSrc = this.ctx.createBufferSource();
     windSrc.buffer = this.noiseBuffer;
     windSrc.loop = true;
@@ -439,12 +438,10 @@ class AudioEngine {
     this.engineNodes.filter.frequency.setTargetAtTime(280 + ratio * 1500 + throttle * 520, t, 0.04);
     this.engineNodes.gain.gain.setTargetAtTime(0.12 + throttle * 0.26 + ratio * 0.16, t, 0.04);
 
-    // Tire drift screech
     const screech = clamp((slipIntensity - 0.18) * 1.25, 0, 1) * clamp(speedMs / 10, 0, 1);
     this.tireNodes.gain.gain.setTargetAtTime(screech * 0.16, t, 0.05);
     this.tireNodes.filter.frequency.setTargetAtTime(1100 + screech * 520, t, 0.05);
 
-    // Wind & forest breeze
     const speedNorm = clamp(speedMs / 85, 0, 1);
     this.windNode.gain.gain.setTargetAtTime(0.09 + speedNorm * 0.34, t, 0.08);
     this.windNode.filter.frequency.setTargetAtTime(240 + speedNorm * 780, t, 0.08);
@@ -480,7 +477,6 @@ class AudioEngine {
       const step = this.musicStep++ % 16;
 
       if (this.musicMode === 'race') {
-        // Driving kick on quarters
         if (step % 4 === 0) {
           const kick = this.ctx.createOscillator();
           const g = this.ctx.createGain();
@@ -492,7 +488,6 @@ class AudioEngine {
           kick.start(now);
           kick.stop(now + 0.2);
         }
-        // Hi-hat on eighths
         if (step % 2 === 1) {
           const hat = this.ctx.createBufferSource();
           hat.buffer = this.noiseBuffer;
@@ -506,7 +501,6 @@ class AudioEngine {
           hat.start(now);
           hat.stop(now + 0.05);
         }
-        // Synth bassline
         const bass = this.ctx.createOscillator();
         const bf = this.ctx.createBiquadFilter();
         const bg = this.ctx.createGain();
@@ -521,7 +515,6 @@ class AudioEngine {
         bass.stop(now + 0.15);
       }
 
-      // Melodic arpeggio (softer on menu, energetic in race)
       if (step % 2 === 0 || this.musicMode === 'race') {
         const arp = this.ctx.createOscillator();
         const ag = this.ctx.createGain();
@@ -650,7 +643,6 @@ const ProceduralPBR = {
     bc.fillStyle = '#808080';
     bc.fillRect(0, 0, size, size);
 
-    // Asphalt grain aggregate & micro cracks
     for (let i = 0; i < 65000; i++) {
       const x = Math.random() * size;
       const y = Math.random() * size;
@@ -663,7 +655,6 @@ const ProceduralPBR = {
       bc.fillRect(x, y, r, r);
     }
 
-    // Subtle dark rubber racing-line wear
     const gradL = cc.createLinearGradient(size * 0.16, 0, size * 0.42, 0);
     gradL.addColorStop(0, 'rgba(10,11,13,0)');
     gradL.addColorStop(0.5, 'rgba(10,11,13,0.34)');
@@ -678,17 +669,14 @@ const ProceduralPBR = {
     cc.fillStyle = gradR;
     cc.fillRect(0, 0, size, size);
 
-    // Shinier worn tracks in roughness map
     rc.fillStyle = 'rgba(120,120,120,0.45)';
     rc.fillRect(size * 0.24, 0, size * 0.10, size);
     rc.fillRect(size * 0.66, 0, size * 0.10, size);
 
-    // Solid white shoulder edge lines
     cc.fillStyle = 'rgba(235,238,242,0.88)';
     cc.fillRect(size * 0.045, 0, size * 0.022, size);
     cc.fillRect(size * 0.933, 0, size * 0.022, size);
 
-    // Dashed amber highway center line
     cc.fillStyle = 'rgba(238,184,56,0.92)';
     for (let y = 24; y < size; y += 256) {
       cc.fillRect(size * 0.486, y, size * 0.028, 128);
@@ -812,7 +800,6 @@ class VehicleAssetManager {
         const gltf = await this.gltfLoader.loadAsync(spec.modelUrl);
         this.cache.set(spec.id, gltf.scene);
       } catch {
-        // Fallback: sculpted multi-station coachbuilt mesh (replace by adding assets/cars/<id>.glb)
         this.cache.set(spec.id, null);
       }
     }
@@ -911,7 +898,6 @@ class VehicleAssetManager {
     const hw = b.width * 0.5;
     const hl = b.length * 0.5;
 
-    // Sculpted side-profile extruded chassis (curved hood, fender haunches, fastback roofline)
     const sideProfile = new THREE.Shape();
     sideProfile.moveTo(-hl, b.rideHeight);
     sideProfile.lineTo(hl - 0.15, b.rideHeight);
@@ -930,13 +916,12 @@ class VehicleAssetManager {
       curveSegments: 16,
     });
     chassisGeo.translate(0, 0, -(b.width - 0.14) / 2);
-    chassisGeo.rotateY(-Math.PI / 2); // Align +Z as front
+    chassisGeo.rotateY(-Math.PI / 2);
     const chassis = new THREE.Mesh(chassisGeo, paintMat);
     chassis.castShadow = true;
     chassis.receiveShadow = true;
     root.add(chassis);
 
-    // Sculpted cabin greenhouse
     const cabProfile = new THREE.Shape();
     const cabBack = -hl + 0.62;
     const cabFront = b.cabinStart + b.cabinLen * 0.58;
@@ -961,13 +946,11 @@ class VehicleAssetManager {
     cabin.castShadow = true;
     root.add(cabin);
 
-    // Painted roof shell
     const roofCap = new THREE.Mesh(new THREE.BoxGeometry(b.width * 0.68, 0.06, b.cabinLen * 0.54), paintMat);
     roofCap.position.set(0, roofY - 0.01, -0.18);
     roofCap.castShadow = true;
     root.add(roofCap);
 
-    // Interior tub, dashboard, bucket seats & steering wheel (visible through glass + cockpit camera)
     const dash = new THREE.Mesh(new THREE.BoxGeometry(b.width * 0.66, 0.24, 0.36), interiorMat);
     dash.position.set(0, beltY + 0.08, 0.48);
     root.add(dash);
@@ -984,7 +967,6 @@ class VehicleAssetManager {
       root.add(seat);
     });
 
-    // Carbon front splitter, rear diffuser & side skirts
     const splitter = new THREE.Mesh(new THREE.BoxGeometry(b.width * 0.96, 0.06, 0.38), carbonMat);
     splitter.position.set(0, b.rideHeight + 0.02, hl - 0.08);
     root.add(splitter);
@@ -999,7 +981,6 @@ class VehicleAssetManager {
       root.add(skirt);
     });
 
-    // Rear aerodynamic wing
     if (b.wing > 0.08) {
       const blade = new THREE.Mesh(new THREE.BoxGeometry(b.width * 0.92, 0.05, 0.28), carbonMat);
       blade.position.set(0, beltY + b.wing + 0.08, -hl + 0.2);
@@ -1013,7 +994,6 @@ class VehicleAssetManager {
       });
     }
 
-    // Side mirrors
     [-1, 1].forEach((side) => {
       const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.09, 0.12), paintMat);
       mirror.position.set(side * (hw - 0.03), beltY + 0.08, 0.48);
@@ -1021,7 +1001,6 @@ class VehicleAssetManager {
       root.add(mirror);
     });
 
-    // Headlight DRL blades & rear full-width taillight bar
     [-0.64, 0.64].forEach((x) => {
       const hlMesh = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.08, 0.08), headlightMat);
       hlMesh.position.set(x, b.rideHeight + 0.42, hl - 0.04);
@@ -1032,7 +1011,6 @@ class VehicleAssetManager {
     tailBar.position.set(0, b.rideHeight + 0.48, -hl + 0.02);
     root.add(tailBar);
 
-    // Exhaust tips
     const exhaustTips = [];
     [-0.46, 0.46].forEach((x) => {
       const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.18, 12), rimMat);
@@ -1042,7 +1020,6 @@ class VehicleAssetManager {
       exhaustTips.push(tip.position.clone());
     });
 
-    // Soft ambient contact shadow quad underneath car
     const shadowGeo = new THREE.PlaneGeometry(b.width * 1.16, b.length * 1.1);
     const shadowTexCanvas = document.createElement('canvas');
     shadowTexCanvas.width = 128; shadowTexCanvas.height = 128;
@@ -1058,7 +1035,6 @@ class VehicleAssetManager {
     shadowPlane.position.y = 0.03;
     root.add(shadowPlane);
 
-    // 4 Independent Wheels with Steering Pivots, Brake Discs, Calipers & 3 Interchangeable Rim Styles
     const wheelPositions = [
       { x: -hw + 0.08, z: b.wheelbase * 0.5, front: true },
       { x: hw - 0.08, z: b.wheelbase * 0.5, front: true },
@@ -1090,12 +1066,10 @@ class VehicleAssetManager {
       cal.position.set(wp.x > 0 ? 0.02 : -0.02, 0.10, -0.06);
       pivot.add(cal);
 
-      // Barrel
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(b.wheelRadius * 0.72, b.wheelRadius * 0.72, 0.28, 22), rimMat);
       barrel.rotation.z = Math.PI / 2;
       spinner.add(barrel);
 
-      // Style 0: Multi-spoke
       const multiGroup = new THREE.Group();
       for (let s = 0; s < 10; s++) {
         const sp = new THREE.Mesh(new THREE.BoxGeometry(0.03, b.wheelRadius * 1.28, 0.032), rimMat);
@@ -1106,7 +1080,6 @@ class VehicleAssetManager {
       spinner.add(multiGroup);
       wheelStyleMeshes.MULTI.push(multiGroup);
 
-      // Style 1: Twin-5
       const twinGroup = new THREE.Group();
       for (let s = 0; s < 5; s++) {
         const a = (s / 5) * Math.PI * 2;
@@ -1121,7 +1094,6 @@ class VehicleAssetManager {
       spinner.add(twinGroup);
       wheelStyleMeshes['TWIN-5'].push(twinGroup);
 
-      // Style 2: Aero turbine
       const aeroGroup = new THREE.Group();
       const plate = new THREE.Mesh(new THREE.CylinderGeometry(b.wheelRadius * 0.68, b.wheelRadius * 0.68, 0.03, 18), carbonMat);
       plate.rotation.z = Math.PI / 2;
@@ -1182,7 +1154,6 @@ class TrackBuilder {
   }
 
   buildCurve() {
-    // 1.85 km sweeping mountain forest highway with straights, tight curves, double hairpin & elevation changes
     const pts = [
       new THREE.Vector3(0, 0, 0),
       new THREE.Vector3(0, 0.5, 110),
@@ -1217,7 +1188,6 @@ class TrackBuilder {
       this.samples.push({ t, point, tangent, right });
     }
 
-    // Sequential checkpoints along the route (strict anti-shortcut validation)
     this.checkpoints = [];
     for (let i = 1; i <= APP_CONFIG.checkpointCount; i++) {
       const t = i / (APP_CONFIG.checkpointCount + 1);
@@ -1255,7 +1225,6 @@ class TrackBuilder {
   }
 
   getGridTransform(slotIndex) {
-    // 2x2 staggered grid just behind start line (t ≈ 0.985 .. 0.992)
     const row = Math.floor(slotIndex / 2);
     const col = slotIndex % 2;
     const t = (1 - 0.008 - row * 0.006 + 1) % 1;
@@ -1281,10 +1250,8 @@ class TrackBuilder {
     su.sunPosition.value.copy(this.sunDir);
     this.scene.add(this.sky);
 
-    // Distance atmospheric haze
     this.scene.fog = new THREE.FogExp2(0xbcd6e6, this.preset.fogDensity);
 
-    // Key sun light with real PCF shadow mapping
     this.sunLight = new THREE.DirectionalLight(0xfff4df, 2.75);
     this.sunLight.position.copy(this.sunDir).multiplyScalar(180);
     this.sunLight.castShadow = this.preset.shadows;
@@ -1300,11 +1267,9 @@ class TrackBuilder {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Sky/forest hemisphere fill
     this.hemiLight = new THREE.HemisphereLight(0xaad4f5, 0x38522d, 0.95);
     this.scene.add(this.hemiLight);
 
-    // Soft drifting cloud layer
     const cloudCanvas = document.createElement('canvas');
     cloudCanvas.width = 512; cloudCanvas.height = 512;
     const ctx = cloudCanvas.getContext('2d');
@@ -1387,7 +1352,6 @@ class TrackBuilder {
       return m;
     };
 
-    // Main PBR asphalt
     const roadMat = new THREE.MeshStandardMaterial({
       map: maps.map,
       roughnessMap: maps.roughnessMap,
@@ -1398,17 +1362,14 @@ class TrackBuilder {
     });
     this.group.add(buildRibbon(-hw, hw, 0.02, roadMat, 1));
 
-    // Dirt/gravel road shoulders
     const shoulderMat = new THREE.MeshStandardMaterial({ color: 0x5c5346, roughness: 0.96 });
     this.group.add(buildRibbon(-hw - shoulder, -hw + 0.08, -0.02, shoulderMat, 1));
     this.group.add(buildRibbon(hw - 0.08, hw + shoulder, -0.02, shoulderMat, 1));
 
-    // Red/white racing curbs
     const curbMat = new THREE.MeshStandardMaterial({ map: ProceduralPBR.createCurbMap(), roughness: 0.72 });
     this.group.add(buildRibbon(-hw - 0.55, -hw + 0.05, 0.05, curbMat, 4));
     this.group.add(buildRibbon(hw - 0.05, hw + 0.55, 0.05, curbMat, 4));
 
-    // Steel roadside guardrails & reflective chevron signs on curves
     const railMat = new THREE.MeshStandardMaterial({ color: 0x9aa4ad, metalness: 0.75, roughness: 0.36 });
     const postMat = new THREE.MeshStandardMaterial({ color: 0x454d55, metalness: 0.6, roughness: 0.5 });
     const postCount = segs;
@@ -1444,7 +1405,6 @@ class TrackBuilder {
         pIdx++;
       });
 
-      // Add reflective curve warning signs on tight corners
       if (Math.abs(curvature) > 0.095 && i % 6 === 0) {
         const outside = curvature > 0 ? -1 : 1;
         const sp = p.clone().addScaledVector(right, outside * (hw + shoulder + 0.6));
@@ -1468,7 +1428,6 @@ class TrackBuilder {
     gantryGroup.position.copy(p0);
     gantryGroup.rotation.y = yaw0;
 
-    // Checkered road finish strip
     const checker = new THREE.Mesh(
       new THREE.PlaneGeometry(APP_CONFIG.roadWidth, 3.2),
       new THREE.MeshStandardMaterial({ map: ProceduralPBR.createCheckeredMap(), roughness: 0.72 })
@@ -1478,7 +1437,6 @@ class TrackBuilder {
     checker.receiveShadow = true;
     gantryGroup.add(checker);
 
-    // Overhead truss gantry
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e242b, metalness: 0.78, roughness: 0.32 });
     const spanW = APP_CONFIG.roadWidth + 4.4;
     [-spanW * 0.5, spanW * 0.5].forEach((x) => {
@@ -1495,7 +1453,6 @@ class TrackBuilder {
     banner.castShadow = true;
     gantryGroup.add(banner);
 
-    // Checkered overhead strip
     const topStrip = new THREE.Mesh(
       new THREE.PlaneGeometry(spanW, 0.6),
       new THREE.MeshBasicMaterial({ map: ProceduralPBR.createCheckeredMap() })
@@ -1503,7 +1460,6 @@ class TrackBuilder {
     topStrip.position.set(0, 6.8, 0.29);
     gantryGroup.add(topStrip);
 
-    // 5 Race start lights on gantry
     this.startLights = [];
     for (let i = 0; i < 5; i++) {
       const m = new THREE.MeshStandardMaterial({ color: 0x1c1f24, emissive: 0x000000, emissiveIntensity: 2 });
@@ -1513,7 +1469,6 @@ class TrackBuilder {
       this.startLights.push(m);
     }
 
-    // Roadside racing flags
     const flagMat = new THREE.MeshStandardMaterial({ color: 0xff6b1a, roughness: 0.7, side: THREE.DoubleSide });
     for (let f = -3; f <= 3; f += 6) {
       [-spanW * 0.5 - 1.2, spanW * 0.5 + 1.2].forEach((x) => {
@@ -1571,7 +1526,6 @@ class TrackBuilder {
     const pineCount = Math.floor(this.preset.trees * 0.62);
     const oakCount = this.preset.trees - pineCount;
 
-    // 1. Tall pine trees (detailed trunk + 3 layered swaying foliage tiers)
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4b382a, roughness: 0.96 });
     const pineLeafMat = this.injectWindShader(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 }), 0.22);
     const pineTrunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.22, 0.42, 7.2, 7), trunkMat, pineCount);
@@ -1598,7 +1552,6 @@ class TrackBuilder {
     pineTrunk.count = pineC1.count = pineC2.count = pineC3.count = idx;
     this.group.add(pineTrunk, pineC1, pineC2, pineC3);
 
-    // 2. Broadleaf forest oaks
     const oakLeafMat = this.injectWindShader(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 }), 0.28);
     const oakTrunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.28, 0.54, 5.8, 8), trunkMat, oakCount);
     const oakCanopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.4, 1), oakLeafMat, oakCount);
@@ -1619,7 +1572,6 @@ class TrackBuilder {
     oakTrunk.count = oakCanopy.count = oIdx;
     this.group.add(oakTrunk, oakCanopy);
 
-    // 3. Roadside bushes, ferns & mossy boulders
     const bushMat = this.injectWindShader(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 }), 0.14);
     const bushes = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1.05, 0), bushMat, this.preset.bushes);
     let bIdx = 0;
@@ -1649,7 +1601,6 @@ class TrackBuilder {
     rocks.count = rIdx;
     this.group.add(rocks);
 
-    // 4. Swaying grass tufts (scaled by preset)
     if (this.preset.grass > 0) {
       const grassMat = this.injectWindShader(new THREE.MeshStandardMaterial({ color: 0x4b7433, roughness: 0.9, side: THREE.DoubleSide }), 0.3);
       const grass = new THREE.InstancedMesh(new THREE.ConeGeometry(0.18, 0.75, 3), grassMat, this.preset.grass);
@@ -1745,7 +1696,6 @@ class ParticleAndSkidSystem {
     this.cursor = 0;
     this.dummy = new THREE.Object3D();
 
-    // Persistent tire skid quads
     this.maxSkids = 340;
     this.skids = new THREE.InstancedMesh(
       new THREE.PlaneGeometry(0.28, 0.95),
@@ -1836,7 +1786,6 @@ class VehiclePhysicsEngine {
     const sens = settings.data.steerSens;
     const assist = settings.data.steerAssist;
 
-    // 1. Speed-sensitive steering smoothing & return-to-center
     const speedFactor = clamp(1 - Math.abs(st.forwardSpeed) / (ph.maxSpeedMs * 1.18), 0.32, 1.0);
     const targetSteer = clamp(-input.steer * sens, -1, 1) * ph.steerMax * speedFactor;
     const steerLerp = Math.abs(input.steer) > 0.04 ? 9.5 : 7.5;
@@ -1851,7 +1800,6 @@ class VehiclePhysicsEngine {
     st.handbrake = input.handbrake;
     st.braking = input.brake > 0.05 && st.forwardSpeed > 1.2;
 
-    // 2. Engine force, braking, reverse & aerodynamic drag
     let driveForce = 0;
     if (input.reverse && st.forwardSpeed <= 2.5) {
       driveForce = -ph.engineForce * 0.48 * Math.max(input.brake, input.throttle, 0.7);
@@ -1879,7 +1827,6 @@ class VehiclePhysicsEngine {
     st.forwardSpeed += accelLong * dt;
     st.forwardSpeed = clamp(st.forwardSpeed, -24, ph.maxSpeedMs);
 
-    // 3. Yaw & real slip-angle drifting physics
     const turnDir = st.forwardSpeed >= -0.2 ? 1 : -1;
     const targetYawRate = st.steerAngle * clamp(Math.abs(st.forwardSpeed) / 9.5, 0, 1) * 2.75 * turnDir;
     const driftActive = (input.handbrake || Math.abs(st.lateralSpeed) > 3.6) && Math.abs(st.forwardSpeed) > 10;
@@ -1892,7 +1839,6 @@ class VehiclePhysicsEngine {
     }
     st.yaw += st.yawRate * dt;
 
-    // Lateral tire traction (produces real slide & counter-steer drift)
     st.lateralSpeed *= Math.exp(-grip * gripMult * dt);
     if (driftActive) {
       st.lateralSpeed -= st.steerAngle * Math.abs(st.forwardSpeed) * (input.handbrake ? 0.16 : 0.08) * dt * 6;
@@ -1903,7 +1849,6 @@ class VehiclePhysicsEngine {
     st.vel.copy(newFwd).multiplyScalar(st.forwardSpeed).addScaledVector(newRight, st.lateralSpeed);
     st.speed = st.vel.length();
 
-    // 4. Advance position & snap to highway elevation
     st.pos.addScaledVector(st.vel, dt);
     const road = track.sampleTrackAt(st.pos.x, st.pos.z);
     st.pos.y = damp(st.pos.y, road.groundY, 18, dt);
@@ -1911,7 +1856,6 @@ class VehiclePhysicsEngine {
     const hw = APP_CONFIG.roadWidth * 0.5;
     st.onShoulder = Math.abs(road.lateral) > hw;
 
-    // Guardrail barrier sliding restitution (keeps cars on the forest highway)
     const maxLat = hw + APP_CONFIG.shoulderWidth - 0.55;
     if (Math.abs(road.lateral) > maxLat) {
       const sign = Math.sign(road.lateral);
@@ -1928,7 +1872,6 @@ class VehiclePhysicsEngine {
       }
     }
 
-    // 5. Gearbox & RPM simulation
     const absMs = Math.abs(st.forwardSpeed);
     const prevGear = st.gear;
     if (st.forwardSpeed < -0.5) {
@@ -1949,14 +1892,12 @@ class VehiclePhysicsEngine {
       }
     }
 
-    // 6. Body pitch (squat/dive), roll & wheel rotation
     const targetPitch = clamp(-accelLong * 0.0042, -0.055, 0.055);
     const targetRoll = clamp(st.lateralSpeed * 0.0085 + st.yawRate * 0.025, -0.085, 0.085);
     st.pitch = damp(st.pitch, targetPitch, 8, dt);
     st.roll = damp(st.roll, targetRoll, 8, dt);
     st.wheelSpin += (st.forwardSpeed / st.spec.body.wheelRadius) * dt;
 
-    // 7. Drift slip intensity, smoke & skid marks
     st.slipIntensity = clamp(Math.abs(st.lateralSpeed) / 9.0 + (input.handbrake && absMs > 6 ? 0.5 : 0), 0, 1);
     st.drifting = st.slipIntensity > 0.28 && absMs > 8;
     if ((st.drifting || st.onShoulder && absMs > 12) && particles) {
@@ -1973,7 +1914,6 @@ class VehiclePhysicsEngine {
       }
     }
 
-    // 8. Sequential Checkpoint & Progress Tracking
     st.progressT = road.t;
     const cp = track.checkpoints[st.nextCheckpoint - 1];
     if (cp && st.pos.distanceTo(cp.point) < cp.radius + 3.5) {
@@ -1983,7 +1923,6 @@ class VehiclePhysicsEngine {
   }
 
   static resolveCarCollision(a, b, audio, particles) {
-    // Oriented bounding-radius impulse resolution with normal restitution & yaw response
     const minDist = (a.spec.body.width + b.spec.body.width) * 0.62;
     const delta = b.pos.clone().sub(a.pos);
     delta.y = 0;
@@ -1996,7 +1935,6 @@ class VehiclePhysicsEngine {
     const invA = b.spec.physics.mass / totalMass;
     const invB = a.spec.physics.mass / totalMass;
 
-    // Separate cars without ghosting through each other
     a.pos.addScaledVector(normal, -overlap * invA * 1.02);
     b.pos.addScaledVector(normal, overlap * invB * 1.02);
 
@@ -2032,7 +1970,7 @@ class VehiclePhysicsEngine {
 class CameraSystem {
   constructor(camera) {
     this.camera = camera;
-    this.mode = 0; // 0: Chase, 1: Close Chase, 2: Hood, 3: Cockpit
+    this.mode = 0;
     this.names = ['CHASE', 'CLOSE', 'HOOD', 'COCKPIT'];
     this.currentPos = new THREE.Vector3(0, 4, -8);
     this.currentLook = new THREE.Vector3();
@@ -2107,7 +2045,7 @@ class CameraSystem {
 }
 
 /* ============================================================================
- * 10. ROOM REGISTRY CLIENT & MULTIPLAYER MANAGER (PeerJS)
+ * 10. ROOM REGISTRY CLIENT & MULTIPLAYER MANAGER (Serverless PeerJS)
  * ========================================================================== */
 
 class RoomRegistryClient {
@@ -2127,12 +2065,10 @@ class RoomRegistryClient {
       });
       return { ok: res.ok };
     }
-    const res = await fetch(APP_CONFIG.roomApiBase, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code, hostPeerId }),
-    });
-    return { ok: res.ok, status: res.status, data: await res.json().catch(() => ({})) };
+    return {
+      ok: true,
+      data: { code, hostPeerId, status: 'lobby', playerCount: 1, maxPlayers: APP_CONFIG.maxPlayers },
+    };
   }
 
   async lookupRoom(code) {
@@ -2143,38 +2079,34 @@ class RoomRegistryClient {
       if (Date.now() - data.updatedAt > 600000) return { ok: false, error: 'expired' };
       return { ok: true, data };
     }
-    const res = await fetch(`${APP_CONFIG.roomApiBase}/${code}`);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) return { ok: false, error: data.error || 'not_found' };
-    return { ok: true, data };
+    return {
+      ok: true,
+      data: {
+        code,
+        hostPeerId: `${APP_CONFIG.peerRoomPrefix}${code}`,
+        status: 'lobby',
+        playerCount: 1,
+        maxPlayers: APP_CONFIG.maxPlayers,
+      },
+    };
   }
 
   async updateRoom(code, patch) {
+    if (!this.useFirebase) return;
     try {
-      if (this.useFirebase) {
-        const url = `${APP_CONFIG.firebaseDbUrl.replace(/\/$/, '')}/rooms/${code}.json`;
-        await fetch(url, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...patch, updatedAt: Date.now() }),
-        });
-      } else {
-        await fetch(`${APP_CONFIG.roomApiBase}/${code}`, {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(patch),
-        });
-      }
+      const url = `${APP_CONFIG.firebaseDbUrl.replace(/\/$/, '')}/rooms/${code}.json`;
+      await fetch(url, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...patch, updatedAt: Date.now() }),
+      });
     } catch { /* silent best effort */ }
   }
 
   async deleteRoom(code) {
+    if (!this.useFirebase) return;
     try {
-      if (this.useFirebase) {
-        await fetch(`${APP_CONFIG.firebaseDbUrl.replace(/\/$/, '')}/rooms/${code}.json`, { method: 'DELETE' });
-      } else {
-        await fetch(`${APP_CONFIG.roomApiBase}/${code}`, { method: 'DELETE' });
-      }
+      await fetch(`${APP_CONFIG.firebaseDbUrl.replace(/\/$/, '')}/rooms/${code}.json`, { method: 'DELETE' });
     } catch { /* silent */ }
   }
 }
@@ -2184,12 +2116,12 @@ class MultiplayerManager {
     this.cb = callbacks;
     this.registry = new RoomRegistryClient();
     this.peer = null;
-    this.connections = new Map(); // peerId -> DataConnection (host side)
-    this.hostConn = null;         // client side
+    this.connections = new Map();
+    this.hostConn = null;
     this.isHost = false;
     this.roomCode = '';
     this.myPeerId = '';
-    this.players = [];            // authoritative list
+    this.players = [];
     this.heartbeatTimer = null;
     this.raceStarted = false;
   }
@@ -2200,11 +2132,17 @@ class MultiplayerManager {
     return String(100000 + (arr[0] % 900000));
   }
 
-  async initPeer() {
+  async initPeer(customId = undefined) {
     if (!window.Peer) throw new Error('PeerJS failed to load. Check your internet connection.');
     return new Promise((resolve, reject) => {
-      const peer = new window.Peer(APP_CONFIG.peerOptions);
-      const timer = setTimeout(() => reject(new Error('PeerJS signaling timed out.')), 10000);
+      const peer = customId
+        ? new window.Peer(customId, APP_CONFIG.peerOptions)
+        : new window.Peer(APP_CONFIG.peerOptions);
+      const timer = setTimeout(() => {
+        peer.destroy();
+        reject(new Error('PeerJS signaling timed out.'));
+      }, 10000);
+
       peer.on('open', (id) => {
         clearTimeout(timer);
         this.peer = peer;
@@ -2213,26 +2151,36 @@ class MultiplayerManager {
       });
       peer.on('error', (err) => {
         clearTimeout(timer);
-        reject(new Error(err?.message || 'PeerJS connection failed.'));
+        peer.destroy();
+        reject(err);
       });
     });
   }
 
   async createRoom(playerName) {
-    if (location.protocol === 'file:') {
-      throw new Error('Room directory requires running server.js (http://localhost:3000), not file://');
-    }
     this.destroy();
-    await this.initPeer();
     this.isHost = true;
 
     let code = '';
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 10; i++) {
       const candidate = this.generateCode();
-      const res = await this.registry.createRoom(candidate, this.myPeerId);
-      if (res.ok) { code = candidate; break; }
+      const peerId = `${APP_CONFIG.peerRoomPrefix}${candidate}`;
+      try {
+        await this.initPeer(peerId);
+        const res = await this.registry.createRoom(candidate, peerId);
+        if (!res.ok) {
+          this.peer?.destroy();
+          this.peer = null;
+          continue;
+        }
+        code = candidate;
+        break;
+      } catch (err) {
+        if (err && err.type === 'unavailable-id') continue;
+        throw new Error(err?.message || 'PeerJS connection failed.');
+      }
     }
-    if (!code) throw new Error('Could not register a unique 6-digit room code. Is server.js running?');
+    if (!code) throw new Error('Could not generate a unique 6-digit room code. Please try again.');
 
     this.roomCode = code;
     this.raceStarted = false;
@@ -2324,10 +2272,8 @@ class MultiplayerManager {
 
   async joinRoom(code, playerName) {
     if (!/^\d{6}$/.test(code)) throw new Error('Enter a valid 6-digit room code.');
-    if (location.protocol === 'file:') {
-      throw new Error('Room directory requires running server.js (http://localhost:3000), not file://');
-    }
     this.destroy();
+
     const lookup = await this.registry.lookupRoom(code);
     if (!lookup.ok) {
       if (lookup.error === 'expired') throw new Error('That room has expired.');
@@ -2343,7 +2289,7 @@ class MultiplayerManager {
 
     await new Promise((resolve, reject) => {
       const conn = this.peer.connect(room.hostPeerId, { reliable: true });
-      const timer = setTimeout(() => reject(new Error('Could not reach the room host.')), 10000);
+      const timer = setTimeout(() => reject(new Error('Room not found or host is unreachable.')), 10000);
       conn.on('open', () => {
         clearTimeout(timer);
         this.hostConn = conn;
@@ -2520,7 +2466,6 @@ class InputManager {
   }
 
   sample(dt) {
-    // Smooth steering wheel return-to-center when released
     if (this.wheelPointerId === null && Math.abs(this.wheelAngle) > 0.004) {
       this.wheelAngle = damp(this.wheelAngle, 0, 10, dt);
       this.touchSteer = clamp(this.wheelAngle / 1.4, -1, 1);
@@ -2536,7 +2481,6 @@ class InputManager {
     let handbrake = this.keys.has('Space') || this.pedals.handbrake;
     let reverse = this.pedals.reverse;
 
-    // Optional Gamepad API support
     const gp = navigator.getGamepads?.()[0];
     if (gp) {
       const dead = Math.abs(gp.axes[0]) > 0.1 ? gp.axes[0] : 0;
@@ -2561,7 +2505,7 @@ class RacingGame {
     this.audio = new AudioEngine(this.settings);
     this.assets = new VehicleAssetManager();
     this.input = new InputManager();
-    this.state = 'boot'; // boot | menu | multiplayer | showroom | lobby | countdown | racing | finished
+    this.state = 'boot';
     this.paused = false;
 
     this.selectedCarId = VEHICLE_CATALOG[0].id;
@@ -2592,7 +2536,7 @@ class RacingGame {
     this.track = null;
     this.particles = null;
     this.showcaseCar = null;
-    this.raceCars = new Map(); // playerId -> { mesh, state, remoteTarget }
+    this.raceCars = new Map();
     this.raceStartTimestamp = 0;
     this.raceFinishedAt = null;
     this.lastSnapshotSent = 0;
@@ -2728,7 +2672,6 @@ class RacingGame {
   bindUI() {
     document.body.addEventListener('pointerdown', () => this.audio.unlock(), { once: true });
 
-    // Main Menu
     $('btn-play-multiplayer').onclick = () => { this.audio.playUiTick(); this.showScreen('multiplayer'); this.state = 'multiplayer'; };
     $('btn-how-to-play').onclick = () => { this.audio.playUiTick(); $('screen-howto').classList.remove('hidden'); };
     $('btn-howto-close').onclick = () => $('screen-howto').classList.add('hidden');
@@ -2744,7 +2687,6 @@ class RacingGame {
       this.syncSettingsUI();
     };
 
-    // Multiplayer Hub
     $('input-player-name').value = this.playerName;
     $('input-player-name').oninput = (e) => {
       this.playerName = e.target.value.trim();
@@ -2752,7 +2694,6 @@ class RacingGame {
     };
     $('btn-mp-back').onclick = () => { this.showScreen('menu'); this.state = 'menu'; };
 
-    // 6-digit inputs auto-advance, backspace, paste
     const digits = [...document.querySelectorAll('.digit-input')];
     digits.forEach((inp, i) => {
       inp.addEventListener('input', () => {
@@ -2797,7 +2738,6 @@ class RacingGame {
       }
     };
 
-    // Showroom customization
     this.buildShowroomControls();
     $('btn-showroom-copy').onclick = () => this.copyRoomCode();
     $('btn-showroom-leave').onclick = () => this.leaveToMenu();
@@ -2810,7 +2750,6 @@ class RacingGame {
       this.renderLobby(this.mp.players);
     };
 
-    // Lobby
     $('btn-copy-code').onclick = () => this.copyRoomCode();
     $('btn-lobby-leave').onclick = () => this.leaveToMenu();
     $('btn-lobby-change-car').onclick = () => this.openShowroom();
@@ -2821,7 +2760,6 @@ class RacingGame {
     };
     $('btn-start-race').onclick = () => this.hostTriggerStartRace();
 
-    // HUD & Pause
     $('btn-hud-cam').onclick = () => { $('btn-hud-cam').textContent = this.camSystem.cycleMode(); };
     $('btn-hud-hide').onclick = () => $('screen-hud').classList.toggle('hud-hidden');
     $('btn-hud-pause').onclick = () => this.togglePause();
@@ -2830,7 +2768,6 @@ class RacingGame {
     $('btn-pause-settings').onclick = () => $('screen-settings').classList.remove('hidden');
     $('btn-pause-leave').onclick = () => this.leaveToMenu();
 
-    // Results
     $('btn-results-replay').onclick = () => {
       if (this.mp.isHost) this.hostTriggerStartRace();
       else showToast('Waiting for the host to start a new race.');
@@ -2841,7 +2778,6 @@ class RacingGame {
     };
     $('btn-results-menu').onclick = () => this.leaveToMenu();
 
-    // Keyboard shortcuts
     this.input.onAction = (action) => {
       if (action === 'camera' && this.state === 'racing') $('btn-hud-cam').textContent = this.camSystem.cycleMode();
       if (action === 'reset' && this.state === 'racing') this.resetMyCarToTrack();
@@ -2849,7 +2785,6 @@ class RacingGame {
       if (action === 'pause' && (this.state === 'racing' || this.state === 'countdown')) this.togglePause();
     };
 
-    // Settings tabs & controls
     this.bindSettingsUI();
   }
 
@@ -2877,7 +2812,7 @@ class RacingGame {
           this.custom[key] = sw.hex;
           el.querySelectorAll('.swatch-btn').forEach((x) => x.classList.remove('active'));
           b.classList.add('active');
-                    this.assets.applyCustomization(this.showcaseCar, this.custom, this.getSpec(this.selectedCarId));
+          this.assets.applyCustomization(this.showcaseCar, this.custom, this.getSpec(this.selectedCarId));
         };
         el.appendChild(b);
       });
@@ -3147,7 +3082,7 @@ class RacingGame {
     const p = this.mp.players.find((x) => x.id === peerId);
     const rc = this.raceCars.get(peerId);
     if (!p || !rc || p.finished) return;
-    if (claim.cp <= APP_CONFIG.checkpointCount) return; // Reject shortcut finish claims
+    if (claim.cp <= APP_CONFIG.checkpointCount) return;
 
     const elapsed = Math.max(0, Date.now() - this.raceStartTimestamp);
     p.finished = true;
@@ -3314,12 +3249,10 @@ class RacingGame {
     $('hud-progress').textContent = `${Math.round(me.state.totalProgress * 100)}%`;
     $('hud-timer').textContent = formatTime(Date.now() - this.raceStartTimestamp);
 
-    // Live position rank
     const sorted = [...this.raceCars.values()].sort((a, b) => b.state.totalProgress - a.state.totalProgress);
     const rank = sorted.findIndex((r) => r.id === this.mp.myPeerId) + 1;
     $('hud-position').textContent = String(Math.max(1, rank));
 
-    // Mini-map
     const cvs = $('minimap-canvas');
     const ctx = cvs.getContext('2d');
     ctx.clearRect(0, 0, cvs.width, cvs.height);
@@ -3359,7 +3292,6 @@ class RacingGame {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsed += dt;
 
-    // FPS badge update
     this.fpsAccum += dt;
     this.fpsFrames++;
     if (this.fpsAccum >= 0.5) {
@@ -3406,12 +3338,10 @@ class RacingGame {
       focusPos = me.state.pos;
       const inp = this.paused ? { throttle: 0, brake: 0.4, steer: 0, handbrake: false, reverse: false } : this.input.sample(dt);
 
-      // Fixed-timestep vehicle physics accumulation
       const fixed = 1 / 60;
       this.accumulator = Math.min(this.accumulator + dt, 0.1);
       while (this.accumulator >= fixed) {
         VehiclePhysicsEngine.step(me.state, inp, this.track, this.settings, fixed, this.particles, this.audio);
-        // Car-to-car collisions
         this.raceCars.forEach((other) => {
           if (other.id === me.id) return;
           const hit = VehiclePhysicsEngine.resolveCarCollision(me.state, other.state, this.audio, this.particles);
@@ -3424,7 +3354,6 @@ class RacingGame {
         this.accumulator -= fixed;
       }
 
-      // Check finish line crossing (only valid after clearing all checkpoints!)
       if (!me.state.finished && me.state.nextCheckpoint > APP_CONFIG.checkpointCount && me.state.progressT < 0.04) {
         me.state.finished = true;
         if (this.mp.isHost) {
@@ -3439,7 +3368,6 @@ class RacingGame {
       this.audio.updateVehicle(me.state.rpm, me.state.spec.physics.redline, inp.throttle, me.state.speed, me.state.slipIntensity, me.state.spec.physics, true);
       this.updateHudAndMinimap(me);
 
-      // Network synchronization (~20 Hz)
       if (this.elapsed - this.lastSnapshotSent > 0.05) {
         this.lastSnapshotSent = this.elapsed;
         const myState = {
