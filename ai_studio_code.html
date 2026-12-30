@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Apex Timberline — 3D Multiplayer Forest Racing</title>
+  <meta name="description" content="High-fidelity 3D multiplayer forest highway racing game built with Three.js, PeerJS, and Web Audio." />
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Rajdhani:wght@600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+</head>
+<body>
+  <!-- Full-screen 3D Canvas -->
+  <canvas id="game-canvas" aria-label="3D racing viewport"></canvas>
+  <div id="screen-vignette" class="vignette"></div>
+
+  <!-- Optional FPS / Renderer Telemetry (user toggled) -->
+  <div id="fps-counter" class="fps-badge hidden" aria-live="off">
+    <span id="fps-value">60</span> FPS
+    <span id="fps-preset" class="fps-sub">HIGH</span>
+  </div>
+
+  <!-- Toast Notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- ================= LOADING OVERLAY ================= -->
+  <section id="screen-loading" class="overlay screen-loading">
+    <div class="loading-card glass">
+      <div class="brand-kicker">FOREST HIGHWAY GRAND PRIX</div>
+      <h1 class="brand-title">APEX<span>TIMBERLINE</span></h1>
+      <p id="loading-status" class="loading-status">Initializing rendering engine...</p>
+      <div class="progress-track">
+        <div id="loading-bar" class="progress-fill" style="width: 0%"></div>
+      </div>
+      <div class="loading-meta">
+        <span id="loading-detail">Preparing PBR shaders &amp; assets</span>
+        <span id="loading-percent" class="mono">0%</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MAIN MENU ================= -->
+  <section id="screen-menu" class="overlay screen-menu hidden">
+    <header class="menu-header">
+      <div class="brand-lockup">
+        <div class="brand-kicker">MULTIPLAYER HIGHWAY EDITION</div>
+        <h1 class="brand-title">APEX<span>TIMBERLINE</span></h1>
+      </div>
+      <div class="menu-gpu-badge glass-subtle" id="menu-hardware-badge">
+        <span class="dot"></span>
+        <span id="menu-preset-label">HIGH PRESET</span>
+      </div>
+    </header>
+
+    <nav class="menu-nav" aria-label="Main menu">
+      <button id="btn-play-multiplayer" class="menu-btn primary">
+        <span class="menu-btn-index">01</span>
+        <span class="menu-btn-text">PLAY MULTIPLAYER</span>
+        <span class="menu-btn-arrow">&rarr;</span>
+      </button>
+      <button id="btn-how-to-play" class="menu-btn">
+        <span class="menu-btn-index">02</span>
+        <span class="menu-btn-text">HOW TO PLAY</span>
+        <span class="menu-btn-arrow">&rarr;</span>
+      </button>
+      <button id="btn-settings" class="menu-btn">
+        <span class="menu-btn-index">03</span>
+        <span class="menu-btn-text">SETTINGS</span>
+        <span class="menu-btn-arrow">&rarr;</span>
+      </button>
+      <button id="btn-credits" class="menu-btn">
+        <span class="menu-btn-index">04</span>
+        <span class="menu-btn-text">CREDITS</span>
+        <span class="menu-btn-arrow">&rarr;</span>
+      </button>
+    </nav>
+
+    <footer class="menu-footer">
+      <span>2–4 Players &bull; PeerJS WebRTC &bull; 8 Performance Vehicles</span>
+      <button id="btn-menu-audio" class="icon-pill" title="Toggle music">MUSIC ON</button>
+    </footer>
+  </section>
+
+  <!-- ================= MULTIPLAYER HUB ================= -->
+  <section id="screen-multiplayer" class="overlay screen-panel hidden">
+    <div class="panel-shell glass">
+      <div class="panel-top">
+        <div>
+          <div class="panel-kicker">PEERJS WEBRTC LOBBY</div>
+          <h2 class="panel-title">MULTIPLAYER</h2>
+        </div>
+        <button id="btn-mp-back" class="btn-ghost">&larr; BACK</button>
+      </div>
+
+      <div class="field-row">
+        <label for="input-player-name" class="field-label">DRIVER NAME</label>
+        <input id="input-player-name" class="text-input" type="text" maxlength="16" placeholder="Enter your name" autocomplete="nickname" />
+      </div>
+
+      <div class="mp-grid">
+        <div class="mp-card">
+          <h3>CREATE ROOM</h3>
+          <p>Host a 2–4 player forest race. You receive a unique 6-digit code validated by the room directory.</p>
+          <button id="btn-create-room" class="btn-accent full">CREATE ROOM</button>
+        </div>
+
+        <div class="mp-card">
+          <h3>JOIN ROOM</h3>
+          <p>Enter the 6-digit code shared by the room host.</p>
+          <div id="code-inputs" class="code-digits" aria-label="Six-digit room code">
+            <input type="text" inputmode="numeric" maxlength="1" class="digit-input" data-idx="0" aria-label="Digit 1" />
+            <input type="text" inputmode="numeric" maxlength="1" class="digit-input" data-idx="1" aria-label="Digit 2" />
+            <input type="text" inputmode="numeric" maxlength="1" class="digit-input" data-idx="2" aria-label="Digit 3" />
+            <input type="text" inputmode="numeric" maxlength="1" class="digit-input" data-idx="3" aria-label="Digit 4" />
+            <input type="text" inputmode="numeric" maxlength="1" class="digit-input" data-idx="4" aria-label="Digit 5" />
+            <input type="text" inputmode="numeric" maxlength="1" class="digit-input" data-idx="5" aria-label="Digit 6" />
+          </div>
+          <button id="btn-join-room" class="btn-secondary full">JOIN ROOM</button>
+        </div>
+      </div>
+
+      <div id="mp-error" class="error-banner hidden" role="alert"></div>
+      <div class="mp-footnote">
+        Room codes are registered via <code>/api/rooms</code> (included in <code>server.js</code>) or an optional Firebase Realtime Database URL configured in <code>game.js</code>.
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SHOWROOM & VEHICLE SELECTION ================= -->
+  <section id="screen-showroom" class="overlay screen-showroom hidden">
+    <div class="showroom-topbar">
+      <div>
+        <div class="panel-kicker">MANDATORY GARAGE SELECTION</div>
+        <h2 id="showroom-car-name" class="showroom-title">VALKYRIE RS</h2>
+        <div id="showroom-car-category" class="showroom-category">Exotic Supercar</div>
+      </div>
+      <div class="showroom-room-chip glass">
+        <span class="chip-label">ROOM</span>
+        <span id="showroom-room-code" class="chip-code mono">------</span>
+        <button id="btn-showroom-copy" class="chip-action">COPY</button>
+      </div>
+    </div>
+
+    <div class="showroom-drag-hint">Drag to rotate &bull; Scroll / Pinch to zoom</div>
+
+    <aside class="showroom-sidebar glass">
+      <div class="section-label">SELECT VEHICLE (8)</div>
+      <div id="car-list" class="car-list"></div>
+
+      <div class="divider"></div>
+
+      <div class="section-label">SPECIFICATIONS</div>
+      <div class="stats-list">
+        <div class="stat-row"><span>Top Speed</span><div class="stat-bar"><i id="stat-speed"></i></div><b id="stat-speed-val" class="mono">0</b></div>
+        <div class="stat-row"><span>Acceleration</span><div class="stat-bar"><i id="stat-accel"></i></div><b id="stat-accel-val" class="mono">0</b></div>
+        <div class="stat-row"><span>Handling</span><div class="stat-bar"><i id="stat-handling"></i></div><b id="stat-handling-val" class="mono">0</b></div>
+        <div class="stat-row"><span>Braking</span><div class="stat-bar"><i id="stat-braking"></i></div><b id="stat-braking-val" class="mono">0</b></div>
+        <div class="stat-row"><span>Drift</span><div class="stat-bar"><i id="stat-drift"></i></div><b id="stat-drift-val" class="mono">0</b></div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="section-label">PAINT FINISH</div>
+      <div id="paint-swatches" class="swatch-row"></div>
+
+      <div class="section-label">WHEEL STYLE</div>
+      <div id="wheel-styles" class="segmented-row"></div>
+
+      <div class="section-label">RIM COLOR</div>
+      <div id="rim-swatches" class="swatch-row"></div>
+
+      <div class="section-label">INTERIOR TRIM</div>
+      <div id="interior-swatches" class="swatch-row"></div>
+
+      <div class="section-label">HEADLIGHTS</div>
+      <div id="headlight-styles" class="segmented-row"></div>
+
+      <button id="btn-confirm-car" class="btn-accent full">LOCK VEHICLE &amp; ENTER LOBBY</button>
+    </aside>
+
+    <button id="btn-showroom-leave" class="btn-ghost showroom-leave">&larr; LEAVE ROOM</button>
+  </section>
+
+  <!-- ================= READY-UP LOBBY ================= -->
+  <section id="screen-lobby" class="overlay screen-panel hidden">
+    <div class="panel-shell glass lobby-shell">
+      <div class="panel-top">
+        <div>
+          <div class="panel-kicker">STARTING GRID &bull; 2–4 PLAYERS</div>
+          <h2 class="panel-title">RACE LOBBY</h2>
+        </div>
+        <button id="btn-lobby-leave" class="btn-ghost">LEAVE</button>
+      </div>
+
+      <div class="room-code-hero">
+        <div class="room-code-label">ROOM CODE</div>
+        <div id="lobby-room-code" class="room-code-digits mono">000000</div>
+        <button id="btn-copy-code" class="btn-secondary">COPY CODE</button>
+      </div>
+
+      <div id="lobby-players" class="lobby-slots"></div>
+
+      <div id="lobby-status" class="lobby-status-line">Waiting for players to join...</div>
+
+      <div class="lobby-actions">
+        <button id="btn-lobby-change-car" class="btn-ghost">CHANGE VEHICLE</button>
+        <button id="btn-toggle-ready" class="btn-secondary">READY UP</button>
+        <button id="btn-start-race" class="btn-accent hidden" disabled>START RACE</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= RACING HUD ================= -->
+  <section id="screen-hud" class="hud hidden" aria-label="Racing heads-up display">
+    <!-- Top Left: Position & Timer -->
+    <div class="hud-tl glass-subtle">
+      <div class="pos-block">
+        <span id="hud-position" class="pos-num mono">1</span>
+        <span class="pos-denom mono">/ <span id="hud-total">2</span></span>
+      </div>
+      <div class="timer-block">
+        <div class="hud-micro">RACE TIME</div>
+        <div id="hud-timer" class="hud-timer mono">00:00.000</div>
+      </div>
+    </div>
+
+    <!-- Top Right: Mini-map & Progress -->
+    <div class="hud-tr glass-subtle">
+      <canvas id="minimap-canvas" width="160" height="160"></canvas>
+      <div class="minimap-meta">
+        <div>
+          <div class="hud-micro">CHECKPOINT</div>
+          <div id="hud-checkpoint" class="mono">0 / 12</div>
+        </div>
+        <div>
+          <div class="hud-micro">PROGRESS</div>
+          <div id="hud-progress" class="mono">0%</div>
+        </div>
+        <button id="btn-hud-cam" class="hud-chip" title="Switch camera (C)">CHASE</button>
+        <button id="btn-hud-hide" class="hud-chip" title="Toggle HUD (H)">HUD</button>
+        <button id="btn-hud-pause" class="hud-chip" title="Pause (Esc)">||</button>
+      </div>
+    </div>
+
+    <!-- Starting Gantry & Countdown Overlay -->
+    <div id="countdown-overlay" class="countdown-overlay hidden">
+      <div id="start-lights" class="start-lights">
+        <span></span><span></span><span></span><span></span><span></span>
+      </div>
+      <div id="countdown-text" class="countdown-text">3</div>
+    </div>
+
+    <!-- First Finisher / Race Banner -->
+    <div id="race-banner" class="race-banner hidden"></div>
+
+    <!-- Wrong-way / Off-route warning -->
+    <div id="wrongway-warning" class="wrongway-warning hidden">CHECKPOINT MISSED &mdash; RETURN TO ROUTE</div>
+
+    <!-- Bottom Center: Digital Speedometer -->
+    <div class="hud-bc glass-subtle">
+      <svg class="rpm-arc" viewBox="0 0 220 76" aria-hidden="true">
+        <path class="rpm-bg" d="M 18 66 A 92 92 0 0 1 202 66" />
+        <path id="hud-rpm-arc" class="rpm-fill" d="M 18 66 A 92 92 0 0 1 202 66" />
+      </svg>
+      <div class="cluster-row">
+        <div class="gear-box">
+          <span class="hud-micro">GEAR</span>
+          <strong id="hud-gear" class="mono">N</strong>
+        </div>
+        <div class="speed-box">
+          <strong id="hud-speed" class="mono">0</strong>
+          <span>KM/H</span>
+        </div>
+        <div class="rpm-box">
+          <span class="hud-micro">RPM</span>
+          <strong id="hud-rpm" class="mono">900</strong>
+        </div>
+      </div>
+      <div class="indicator-strip">
+        <span id="ind-drift" class="ind-badge">DRIFT</span>
+        <span id="ind-handbrake" class="ind-badge">HB</span>
+        <span id="ind-redline" class="ind-badge warn">RED</span>
+        <span id="ind-abs" class="ind-badge">ABS</span>
+      </div>
+    </div>
+
+    <!-- Bottom Left: Touch Steering Wheel -->
+    <div id="touch-controls-left" class="touch-left">
+      <div id="steering-wheel" class="steering-wheel" role="slider" aria-label="Steering wheel" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0">
+        <div class="wheel-rim">
+          <div class="wheel-marker"></div>
+          <div class="wheel-spoke spoke-l"></div>
+          <div class="wheel-spoke spoke-r"></div>
+          <div class="wheel-spoke spoke-b"></div>
+          <div class="wheel-hub">APEX</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom Right: Multitouch Pedals -->
+    <div id="touch-controls-right" class="touch-right">
+      <button id="pedal-reverse" class="pedal-btn reverse" type="button">REV</button>
+      <button id="pedal-handbrake" class="pedal-btn handbrake" type="button">HB</button>
+      <button id="pedal-brake" class="pedal-btn brake" type="button">BRK</button>
+      <button id="pedal-gas" class="pedal-btn gas" type="button">GAS</button>
+    </div>
+  </section>
+
+  <!-- ================= PAUSE OVERLAY ================= -->
+  <section id="screen-pause" class="overlay screen-panel hidden">
+    <div class="panel-shell glass compact">
+      <div class="panel-kicker">RACE PAUSED</div>
+      <h2 class="panel-title">PAUSED</h2>
+      <p class="muted-note">Multiplayer physics continue live while paused.</p>
+      <div class="stack-actions">
+        <button id="btn-pause-resume" class="btn-accent full">RESUME</button>
+        <button id="btn-pause-reset" class="btn-secondary full">RESET CAR TO ROUTE (R)</button>
+        <button id="btn-pause-settings" class="btn-ghost full">SETTINGS</button>
+        <button id="btn-pause-leave" class="btn-danger full">LEAVE RACE</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= POST-RACE RESULTS ================= -->
+  <section id="screen-results" class="overlay screen-panel hidden">
+    <div class="panel-shell glass results-shell">
+      <div class="results-header">
+        <div class="panel-kicker">OFFICIAL RACE CLASSIFICATION</div>
+        <h2 id="results-winner-name" class="results-winner">WINNER</h2>
+        <div id="results-winner-car" class="results-sub">Vehicle Name</div>
+      </div>
+      <div id="results-table" class="results-table"></div>
+      <div class="results-meta mono" id="results-duration">Race Duration: --:--.---</div>
+      <div class="lobby-actions">
+        <button id="btn-results-replay" class="btn-accent">PLAY AGAIN</button>
+        <button id="btn-results-lobby" class="btn-secondary">RETURN TO LOBBY</button>
+        <button id="btn-results-menu" class="btn-ghost">MAIN MENU</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= SETTINGS MODAL ================= -->
+  <section id="screen-settings" class="overlay screen-panel hidden">
+    <div class="panel-shell glass settings-shell">
+      <div class="panel-top">
+        <div>
+          <div class="panel-kicker">SYSTEM CONFIGURATION</div>
+          <h2 class="panel-title">SETTINGS</h2>
+        </div>
+        <button id="btn-settings-close" class="btn-ghost">&times; CLOSE</button>
+      </div>
+
+      <div class="tab-bar" role="tablist">
+        <button class="tab-btn active" data-tab="graphics" role="tab">GRAPHICS</button>
+        <button class="tab-btn" data-tab="audio" role="tab">AUDIO</button>
+        <button class="tab-btn" data-tab="controls" role="tab">CONTROLS</button>
+        <button class="tab-btn" data-tab="display" role="tab">DISPLAY</button>
+      </div>
+
+      <div class="tab-panel active" data-panel="graphics">
+        <div class="preset-grid" id="graphics-presets">
+          <button class="preset-card" data-preset="LOW"><strong>LOW</strong><span>Weaker GPUs &amp; phones</span></button>
+          <button class="preset-card" data-preset="MEDIUM"><strong>MEDIUM</strong><span>Balanced quality</span></button>
+          <button class="preset-card" data-preset="HIGH"><strong>HIGH</strong><span>Dense forest &amp; bloom</span></button>
+          <button class="preset-card" data-preset="ULTRA"><strong>ULTRA</strong><span>High-res shadows &amp; PBR</span></button>
+          <button class="preset-card" data-preset="MAX"><strong>MAX</strong><span>Maximum supported</span></button>
+        </div>
+        <div class="info-box" id="gpu-info-box">
+          <div><span>Renderer:</span> <b id="gpu-renderer" class="mono">Detecting...</b></div>
+          <div><span>Recommended:</span> <b id="gpu-recommended" class="mono">HIGH</b></div>
+          <div><span>WebGPU / RT:</span> <b id="gpu-webgpu" class="mono">Checking...</b></div>
+        </div>
+        <p class="muted-note">Real-time presets dynamically adjust shadow resolution, draw distance, vegetation density, particle pools, anisotropy, PMREM reflections, bloom, and resolution scale. Ray-tracing is not faked: on WebGL browsers, PBR + IBL + shadow mapping + ACES tone mapping are used.</p>
+      </div>
+
+      <div class="tab-panel" data-panel="audio">
+        <div class="slider-row"><label>Master Volume</label><input id="set-vol-master" type="range" min="0" max="1" step="0.01" /><span class="mono" id="val-vol-master">80%</span></div>
+        <div class="slider-row"><label>Music Volume</label><input id="set-vol-music" type="range" min="0" max="1" step="0.01" /><span class="mono" id="val-vol-music">45%</span></div>
+        <div class="slider-row"><label>Engine Volume</label><input id="set-vol-engine" type="range" min="0" max="1" step="0.01" /><span class="mono" id="val-vol-engine">80%</span></div>
+        <div class="slider-row"><label>Environment Volume</label><input id="set-vol-env" type="range" min="0" max="1" step="0.01" /><span class="mono" id="val-vol-env">55%</span></div>
+        <div class="slider-row"><label>Effects Volume</label><input id="set-vol-sfx" type="range" min="0" max="1" step="0.01" /><span class="mono" id="val-vol-sfx">80%</span></div>
+        <div class="toggle-row"><label>Mute Background Music</label><input id="set-mute-music" type="checkbox" /></div>
+      </div>
+
+      <div class="tab-panel" data-panel="controls">
+        <div class="slider-row"><label>Steering Sensitivity</label><input id="set-steer-sens" type="range" min="0.5" max="1.6" step="0.05" /><span class="mono" id="val-steer-sens">1.00</span></div>
+        <div class="slider-row"><label>Steering Assistance</label><input id="set-steer-assist" type="range" min="0" max="1" step="0.05" /><span class="mono" id="val-steer-assist">0.35</span></div>
+        <div class="slider-row"><label>Touch Control Size</label><input id="set-touch-size" type="range" min="0.75" max="1.35" step="0.05" /><span class="mono" id="val-touch-size">1.00</span></div>
+        <div class="toggle-row"><label>Show Mobile Controls on Desktop</label><input id="set-force-touch" type="checkbox" /></div>
+        <div class="toggle-row"><label>Haptic Vibration (supported devices)</label><input id="set-vibration" type="checkbox" /></div>
+      </div>
+
+      <div class="tab-panel" data-panel="display">
+        <div class="slider-row"><label>Resolution Scale</label><input id="set-res-scale" type="range" min="0.5" max="1.25" step="0.05" /><span class="mono" id="val-res-scale">100%</span></div>
+        <div class="toggle-row"><label>Show FPS Counter</label><input id="set-fps" type="checkbox" /></div>
+        <div class="toggle-row"><label>Show Racing HUD</label><input id="set-hud-visible" type="checkbox" /></div>
+        <div class="field-row">
+          <label class="field-label" for="set-default-cam">DEFAULT CAMERA</label>
+          <select id="set-default-cam" class="text-input">
+            <option value="0">Third-Person Chase</option>
+            <option value="1">Close Chase</option>
+            <option value="2">Hood Camera</option>
+            <option value="3">First-Person Cockpit</option>
+          </select>
+        </div>
+        <button id="btn-fullscreen" class="btn-secondary">TOGGLE FULLSCREEN</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= HOW TO PLAY MODAL ================= -->
+  <section id="screen-howto" class="overlay screen-panel hidden">
+    <div class="panel-shell glass compact">
+      <div class="panel-top">
+        <div>
+          <div class="panel-kicker">DRIVER BRIEFING</div>
+          <h2 class="panel-title">HOW TO PLAY</h2>
+        </div>
+        <button id="btn-howto-close" class="btn-ghost">&times; CLOSE</button>
+      </div>
+      <div class="howto-grid">
+        <div><strong>W / &uarr;</strong><span>Accelerate</span></div>
+        <div><strong>S / &darr;</strong><span>Brake / Reverse</span></div>
+        <div><strong>A, D / &larr;, &rarr;</strong><span>Steer</span></div>
+        <div><strong>SPACE</strong><span>Handbrake (Drift)</span></div>
+        <div><strong>C</strong><span>Switch Camera</span></div>
+        <div><strong>R</strong><span>Reset to Track</span></div>
+        <div><strong>ESC</strong><span>Pause Menu</span></div>
+        <div><strong>Gamepad</strong><span>RT/LT &bull; L-Stick &bull; A</span></div>
+      </div>
+      <p class="muted-note">On phones &amp; tablets, drag the steering wheel on the lower-left and hold the pedals on the lower-right simultaneously. Pass every route checkpoint in order to validate your finish.</p>
+    </div>
+  </section>
+
+  <!-- ================= CREDITS MODAL ================= -->
+  <section id="screen-credits" class="overlay screen-panel hidden">
+    <div class="panel-shell glass compact">
+      <div class="panel-top">
+        <div>
+          <div class="panel-kicker">PRODUCTION</div>
+          <h2 class="panel-title">CREDITS</h2>
+        </div>
+        <button id="btn-credits-close" class="btn-ghost">&times; CLOSE</button>
+      </div>
+      <div class="credits-list">
+        <div><span>3D Rendering Engine</span><b>Three.js (WebGL2 / PBR / PMREM)</b></div>
+        <div><span>Multiplayer Networking</span><b>PeerJS WebRTC + Room Registry</b></div>
+        <div><span>Audio &amp; Soundtrack</span><b>Procedural Web Audio Synthesizer</b></div>
+        <div><span>Vehicle Asset Loader</span><b>GLTFLoader + DRACOLoader</b></div>
+        <div><span>Typography</span><b>Space Grotesk &bull; Rajdhani &bull; JetBrains Mono</b></div>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="./game.js"></script>
+</body>
+</html>
